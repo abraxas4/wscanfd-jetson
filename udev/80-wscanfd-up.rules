@@ -1,0 +1,6 @@
+# Configure Waveshare USB-CAN-FD channels created by the wscanfd driver.
+# Matches by driver name, so it works whatever the interface is called
+# (can1/can2, can0/can1, ...) and never touches other CAN controllers.
+# udev starts the systemd unit wscanfd-up@<interface>.service, which runs
+# /usr/lib/wscanfd/wscanfd-up <interface>.
+ACTION=="add", SUBSYSTEM=="net", DRIVERS=="wscanfd", TAG+="systemd", ENV{SYSTEMD_WANTS}+="wscanfd-up@%k.service"

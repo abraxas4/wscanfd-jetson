@@ -1,0 +1,89 @@
+--- a/kernel/wscanfd.c
++++ b/kernel/wscanfd.c
+@@ -56,6 +56,86 @@
+ #include <linux/can/length.h>
+ #include <linux/can/skb.h>
+ 
++/* ---- compat for kernels < 6.1 (added for Linux 5.15, 2026-12-14) ---- */
++#if LINUX_VERSION_CODE < KERNEL_VERSION(6,1,0)
++static inline bool can_is_can_skb(const struct sk_buff *skb)
++{
++	const struct can_frame *cf = (const struct can_frame *)skb->data;
++
++	return skb->len == CAN_MTU && cf->len <= CAN_MAX_DLEN;
++}
++
++static inline unsigned int can_skb_get_data_len(struct sk_buff *skb)
++{
++	const struct can_frame *cf = (const struct can_frame *)skb->data;
++
++	if (can_is_can_skb(skb) && (cf->can_id & CAN_RTR_FLAG))
++		return 0;
++	return cf->len;
++}
++
++#define CAN_FRAME_HEADER_SFF_BITS 19
++#define CAN_FRAME_HEADER_EFF_BITS 39
++#define CANFD_FRAME_HEADER_SFF_BITS 22
++#define CANFD_FRAME_HEADER_EFF_BITS 41
++#define CAN_FRAME_CRC_FIELD_BITS 16
++#define CANFD_FRAME_CRC17_FIELD_BITS 28
++#define CANFD_FRAME_CRC21_FIELD_BITS 33
++#define CAN_FRAME_FOOTER_BITS 9
++#define CAN_INTERMISSION_BITS 3
++#define can_bitstuffing_len(destuffed_len)				\
++	((destuffed_len) + ((destuffed_len) - 1) / 4)
++#define __can_bitstuffing_len(bitstuffing, destuffed_len)	\
++	((bitstuffing) ? can_bitstuffing_len(destuffed_len) : (destuffed_len))
++#define __can_cc_frame_bits(is_eff, bitstuffing,			\
++			    intermission, data_len)			\
++(								\
++	__can_bitstuffing_len(bitstuffing,				\
++		((is_eff) ? CAN_FRAME_HEADER_EFF_BITS :		\
++			  CAN_FRAME_HEADER_SFF_BITS) +		\
++		(data_len) * BITS_PER_BYTE +			\
++		CAN_FRAME_CRC_FIELD_BITS) +			\
++	CAN_FRAME_FOOTER_BITS +					\
++	((intermission) ? CAN_INTERMISSION_BITS : 0)		\
++)
++#define __can_fd_frame_bits(is_eff, bitstuffing,			\
++			    intermission, data_len)			\
++(								\
++	__can_bitstuffing_len(bitstuffing,				\
++		((is_eff) ? CANFD_FRAME_HEADER_EFF_BITS :		\
++			  CANFD_FRAME_HEADER_SFF_BITS) +		\
++		(data_len) * BITS_PER_BYTE) +			\
++	((data_len) <= 16 ?					\
++		CANFD_FRAME_CRC17_FIELD_BITS :			\
++		CANFD_FRAME_CRC21_FIELD_BITS) +			\
++	CAN_FRAME_FOOTER_BITS +					\
++	((intermission) ? CAN_INTERMISSION_BITS : 0)		\
++)
++#define can_frame_bits(is_fd, is_eff, bitstuffing,		\
++		       intermission, data_len)			\
++(								\
++	(is_fd) ? __can_fd_frame_bits(is_eff, bitstuffing,	\
++				    intermission, data_len) :	\
++		__can_cc_frame_bits(is_eff, bitstuffing,	\
++				    intermission, data_len)	\
++)
++
++static inline bool can_dev_dropped_skb(struct net_device *dev,
++				      struct sk_buff *skb)
++{
++	struct can_priv *priv = netdev_priv(dev);
++
++	if (priv->ctrlmode & CAN_CTRLMODE_LISTENONLY) {
++		netdev_info_once(dev,
++				 "interface in listen only mode, dropping skb\n");
++		kfree_skb(skb);
++		dev->stats.tx_dropped++;
++		return true;
++	}
++	return can_dropped_invalid_skb(dev, skb);
++}
++#endif
++
+ #define WS_VID			0x04d8
+ #define WS_PID			0x0053
+ 

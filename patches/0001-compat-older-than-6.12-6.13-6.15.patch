@@ -1,0 +1,63 @@
+diff --git a/kernel/wscanfd.c b/kernel/wscanfd.c
+index c487754..6f7ef20 100644
+--- a/kernel/wscanfd.c
++++ b/kernel/wscanfd.c
+@@ -26,7 +26,27 @@
+ #include <linux/ethtool.h>
+ #include <linux/random.h>
+ #include <linux/timekeeping.h>
++#include <linux/version.h>
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(6,12,0)
+ #include <linux/unaligned.h>
++#else
++#include <asm/unaligned.h>
++#endif
++
++/* compat for kernels < 6.15 */
++#if LINUX_VERSION_CODE < KERNEL_VERSION(6,15,0)
++#define WS_FD(priv) (priv)
++#else
++#define WS_FD(priv) (priv).fd
++#endif
++#if LINUX_VERSION_CODE < KERNEL_VERSION(6,13,0)
++static inline void ws_hrtimer_setup(struct hrtimer *t, enum hrtimer_restart (*fn)(struct hrtimer *), clockid_t c, enum hrtimer_mode m)
++{ hrtimer_init(t, c, m); t->function = fn; }
++#define hrtimer_setup ws_hrtimer_setup
++#endif
++#ifndef us_to_ktime
++#define us_to_ktime(us) ns_to_ktime((u64)(us) * NSEC_PER_USEC)
++#endif
+ #include <linux/usb.h>
+ #include <linux/workqueue.h>
+ 
+@@ -358,8 +378,8 @@ static int ws_chan_init(struct ws_chan *ch)
+ 	u32 dbit = WS_DEFAULT_DBIT;
+ 	int err;
+ 
+-	if ((priv->ctrlmode & CAN_CTRLMODE_FD) && priv->fd.data_bittiming.brp)
+-		dbit = ws_timing_word(&priv->fd.data_bittiming);
++	if ((priv->ctrlmode & CAN_CTRLMODE_FD) && WS_FD(*priv).data_bittiming.brp)
++		dbit = ws_timing_word(&WS_FD(*priv).data_bittiming);
+ 
+ 	b[0] = 0x55;
+ 	b[1] = 0x02;
+@@ -916,8 +936,8 @@ static int ws_chan_start(struct ws_chan *ch)
+ 		return err;
+ 	}
+ 	ch->nom_bit_ns = DIV_ROUND_UP(NSEC_PER_SEC, ch->can.bittiming.bitrate);
+-	ch->data_bit_ns = (ch->can.ctrlmode & CAN_CTRLMODE_FD) && ch->can.fd.data_bittiming.bitrate ?
+-		DIV_ROUND_UP(NSEC_PER_SEC, ch->can.fd.data_bittiming.bitrate) : 0;
++	ch->data_bit_ns = (ch->can.ctrlmode & CAN_CTRLMODE_FD) && WS_FD(ch->can).data_bittiming.bitrate ?
++		DIV_ROUND_UP(NSEC_PER_SEC, WS_FD(ch->can).data_bittiming.bitrate) : 0;
+ 	ch->devq_head = 0;
+ 	ch->devq_count = 0;
+ 	ch->can.state = CAN_STATE_ERROR_ACTIVE;
+@@ -1005,7 +1025,7 @@ static int ws_create_chan(struct ws_usb *ws, unsigned int index)
+ 
+ 	ch->can.clock.freq = WS_CAN_CLOCK;
+ 	ch->can.bittiming_const = &ws_bittiming_const;
+-	ch->can.fd.data_bittiming_const = &ws_data_bittiming_const;
++	WS_FD(ch->can).data_bittiming_const = &ws_data_bittiming_const;
+ 	ch->can.ctrlmode_supported = CAN_CTRLMODE_LISTENONLY | CAN_CTRLMODE_FD |
+ 				     CAN_CTRLMODE_FD_NON_ISO;
+ 

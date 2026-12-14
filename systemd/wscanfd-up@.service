@@ -1,0 +1,7 @@
+[Unit]
+Description=Configure Waveshare USB-CAN-FD interface %I (wscanfd)
+After=systemd-udevd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/wscanfd/wscanfd-up %I

@@ -1,0 +1,67 @@
+#!/bin/sh
+# wscanfd-up <interface>|--all
+# Configures CAN interfaces created by the wscanfd driver (Waveshare USB-CAN-FD)
+# using /etc/default/wscanfd-up. Interfaces of any other driver are left alone.
+# Every decision is logged to the journal (tag wscanfd-up).
+set -u
+
+CONF=/etc/default/wscanfd-up
+WSCANFD_CAN_OPTIONS="bitrate 1000000 sample-point 0.8 dbitrate 5000000 dsample-point 0.75 fd on"
+WSCANFD_UP=yes
+WSCANFD_TXQUEUELEN=
+# shellcheck source=/dev/null
+[ -r "$CONF" ] && . "$CONF"
+
+log() { logger -t wscanfd-up -- "$*" 2>/dev/null; echo "wscanfd-up: $*"; }
+
+driver_of() {
+	basename "$(readlink -f "/sys/class/net/$1/device/driver" 2>/dev/null)" 2>/dev/null
+}
+
+configure_one() {
+	ifc=$1
+	if [ ! -e "/sys/class/net/$ifc" ]; then
+		log "$ifc: skip, /sys/class/net/$ifc does not exist"
+		return 0
+	fi
+	drv=$(driver_of "$ifc")
+	if [ "$drv" != "wscanfd" ]; then
+		log "$ifc: skip, driver is '${drv:-none}', expected 'wscanfd'"
+		return 0
+	fi
+	ip link set dev "$ifc" down 2>/dev/null
+	# shellcheck disable=SC2086
+	if ! out=$(ip link set dev "$ifc" type can $WSCANFD_CAN_OPTIONS 2>&1); then
+		log "$ifc: FAILED 'ip link set dev $ifc type can $WSCANFD_CAN_OPTIONS': $out"
+		return 1
+	fi
+	if [ -n "$WSCANFD_TXQUEUELEN" ]; then
+		ip link set dev "$ifc" txqueuelen "$WSCANFD_TXQUEUELEN" ||
+			log "$ifc: FAILED to set txqueuelen $WSCANFD_TXQUEUELEN"
+	fi
+	if [ "$WSCANFD_UP" = yes ]; then
+		if ! out=$(ip link set dev "$ifc" up 2>&1); then
+			log "$ifc: FAILED 'ip link set dev $ifc up': $out"
+			return 1
+		fi
+	fi
+	log "$ifc: driver=$drv configured '$WSCANFD_CAN_OPTIONS' up=$WSCANFD_UP"
+	return 0
+}
+
+[ "$(id -u)" -eq 0 ] || { log "must run as root"; exit 1; }
+
+if [ "${1:-}" = "--all" ]; then
+	rc=0
+	for p in /sys/class/net/*; do
+		n=$(basename "$p")
+		[ "$(driver_of "$n")" = wscanfd ] && { configure_one "$n" || rc=1; }
+	done
+	exit $rc
+elif [ -n "${1:-}" ]; then
+	configure_one "$1"
+	exit $?
+else
+	echo "usage: $0 <interface>|--all" >&2
+	exit 2
+fi
